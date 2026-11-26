@@ -1,4 +1,4 @@
-FROM oven/bun:alpine AS build
+FROM oven/bun:1.4.5-alpine AS build
 WORKDIR /usr/src/app
 
 COPY package.json bun.lock ./
@@ -7,7 +7,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build
 
-FROM alpine AS release
+FROM alpine:3.24.4 AS release
 WORKDIR /usr/src/app
 
 RUN apk add --no-cache libstdc++ libgcc

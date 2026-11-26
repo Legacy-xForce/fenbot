@@ -3,9 +3,9 @@
   <p><em>The ultimate Discord bot for mass messaging mayhem</em></p>
   <p><em>100% vibe coded</em></p>
 
-  ![Discord](https://img.shields.io/badge/Discord-Bot-7289da?style=for-the-badge&logo=discord&logoColor=white)
-  ![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
-  ![Bun](https://img.shields.io/badge/Bun-000000?style=for-the-badge&logo=bun&logoColor=white)
+![Discord](https://img.shields.io/badge/Discord-Bot-7289da?style=for-the-badge&logo=discord&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
+![Bun](https://img.shields.io/badge/Bun-000000?style=for-the-badge&logo=bun&logoColor=white)
 </div>
 
 ## ✨ Features
@@ -19,6 +19,7 @@
 ## 🚀 Quick Start
 
 ### Prerequisites
+
 - Bun latest 📦
 - Discord Bot Token 🔑
 - A Discord server with proper permissions 🏠
@@ -58,9 +59,9 @@ bun start
 
 ## 🎮 Commands
 
-| Command | Description | Cooldown |
-|---------|-------------|----------|
-| `/fen` | 📨 Send "fen" to all users with the target role | 15 minutes |
+| Command | Description                                     | Cooldown   |
+| ------- | ----------------------------------------------- | ---------- |
+| `/fen`  | 📨 Send "fen" to all users with the target role | 15 minutes |
 
 ## ⚙️ How It Works
 
@@ -79,15 +80,18 @@ bun start
 ## 📊 Health Monitoring
 
 The bot includes a health check endpoint:
+
 - **URL**: `http://localhost:3000`
 - **Response**: Bot status and readiness
 
 ## 🤝 Contributing
 
 Contributions are welcome! Feel free to:
+
 - 🐛 Report bugs
 - 💡 Suggest features
 - 🔧 Submit pull requests
+
 ---
 
 <div align="center">
