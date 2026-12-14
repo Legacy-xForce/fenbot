@@ -3,6 +3,8 @@ pub const BUTTON_LABEL: &str = "Mostra fagatrons";
 pub const ROLE_NOT_FOUND: &str = "Role not found";
 pub const TIMEOUT_REASON: &str = "Spam del comando fen";
 pub const NO_MEMBERS: &str = "Nessun membro è stato fennato con successo.";
+pub const WRONG_GUILD: &str = "Questo comando funziona solo nel server configurato.";
+pub const ALREADY_RUNNING: &str = "Calma, ti sto già fennando. Aspetta che finisca.";
 
 pub fn spam_timeout() -> &'static str {
     "Sei un faggot, te l'avevo detto che non dovevi fennare"

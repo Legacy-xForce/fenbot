@@ -1,5 +1,5 @@
 use color_eyre::eyre::Result;
-use fenbot::config::DeployConfig;
+use fenbot::{config::DeployConfig, fen::MAX_CUSTOM_MESSAGE_CHARS};
 use serenity::all::{CommandOptionType, CreateCommand, CreateCommandOption, Http};
 
 #[tokio::main]
@@ -19,6 +19,7 @@ async fn main() -> Result<()> {
                 "custom_message",
                 "Custom message to send (default: \"fen\")",
             )
+            .max_length(MAX_CUSTOM_MESSAGE_CHARS)
             .required(false),
         );
 

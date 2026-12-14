@@ -1,6 +1,7 @@
 use std::{
     net::{Ipv4Addr, Ipv6Addr},
     sync::Arc,
+    time::Duration,
 };
 
 use axum::{
@@ -23,6 +24,7 @@ async fn main() -> Result<()> {
 
     let config = Arc::new(Config::from_env()?);
     let state = Arc::new(BotState::default());
+    spawn_cooldown_cleanup(Arc::clone(&state));
 
     let app = Router::new()
         .route("/", get(health))
@@ -72,9 +74,65 @@ async fn main() -> Result<()> {
     let mut client = Client::builder(&config.token, intents)
         .event_handler(handler)
         .await?;
-    client.start().await?;
+    let shard_manager = Arc::clone(&client.shard_manager);
+
+    tokio::select! {
+        result = client.start() => result?,
+        () = shutdown_signal() => {
+            tracing::info!("Shutdown signal received");
+            shard_manager.shutdown_all().await;
+        }
+    }
 
     Ok(())
+}
+
+fn spawn_cooldown_cleanup(state: Arc<BotState>) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(5 * 60));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            ticker.tick().await;
+            let removed = state.prune_expired(std::time::Instant::now());
+            if removed > 0 {
+                tracing::debug!("Pruned {removed} expired cooldown entries");
+            }
+        }
+    });
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => {}
+            Err(err) => {
+                tracing::error!("Failed to listen for Ctrl+C: {err:#}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(err) => {
+                tracing::error!("Failed to listen for SIGTERM: {err:#}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
 }
 
 async fn health(State(state): State<Arc<BotState>>) -> impl IntoResponse {

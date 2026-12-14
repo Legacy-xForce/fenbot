@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -23,7 +23,24 @@ pub enum Cooldown {
 pub struct BotState {
     cooldowns: Mutex<HashMap<UserId, Instant>>,
     spam: Mutex<HashMap<UserId, u32>>,
+    in_flight: Mutex<HashSet<UserId>>,
     ready: AtomicBool,
+}
+
+/// Holds a per-user run reservation for as long as it is alive.
+///
+/// Two `/fen` interactions from the same user can be dispatched concurrently
+/// by the gateway, and the cooldown is only consumed after validation. Without
+/// a reservation, both could pass the cooldown check and fan out DMs twice.
+pub struct RunGuard<'a> {
+    state: &'a BotState,
+    user_id: UserId,
+}
+
+impl Drop for RunGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.state.in_flight).remove(&self.user_id);
+    }
 }
 
 impl BotState {
@@ -33,6 +50,19 @@ impl BotState {
 
     pub fn is_ready(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
+    }
+
+    /// Reserves a run slot for `user_id`, returning `None` when another run for
+    /// the same user is still in progress.
+    pub fn try_begin_run(&self, user_id: UserId) -> Option<RunGuard<'_>> {
+        if lock(&self.in_flight).insert(user_id) {
+            Some(RunGuard {
+                state: self,
+                user_id,
+            })
+        } else {
+            None
+        }
     }
 
     /// Checks a user's cooldown, incrementing their spam counter when they are
@@ -79,6 +109,22 @@ impl BotState {
             cooldowns.insert(user_id, deadline.max(now + SPAM_TIMEOUT));
         }
         lock(&self.spam).remove(&user_id);
+    }
+
+    /// Drops expired cooldowns and the spam counters that belong to them.
+    ///
+    /// Entries are otherwise only removed when the same user invokes the
+    /// command again, so users who never come back would leak a map entry each.
+    /// Returns the number of cooldown entries that were removed.
+    pub fn prune_expired(&self, now: Instant) -> usize {
+        let mut cooldowns = lock(&self.cooldowns);
+        let before = cooldowns.len();
+        cooldowns.retain(|_, deadline| *deadline > now);
+
+        let mut spam = lock(&self.spam);
+        spam.retain(|user_id, _| cooldowns.contains_key(user_id));
+
+        before - cooldowns.len()
     }
 }
 
@@ -166,6 +212,41 @@ mod tests {
         assert_eq!(
             state.check_cooldown(user(1), now + Duration::from_secs(2 * 60)),
             Cooldown::Wait { minutes: 3 }
+        );
+    }
+
+    #[test]
+    fn rejects_concurrent_runs_for_the_same_user() {
+        let state = BotState::default();
+        let first = state.try_begin_run(user(1)).expect("first run starts");
+        assert!(state.try_begin_run(user(1)).is_none());
+        assert!(state.try_begin_run(user(2)).is_some());
+
+        drop(first);
+        assert!(state.try_begin_run(user(1)).is_some());
+    }
+
+    #[test]
+    fn prune_removes_only_expired_cooldowns() {
+        let state = BotState::default();
+        let now = Instant::now();
+        state.start_cooldown(user(1), now);
+        state.start_cooldown(user(2), now);
+        let _ = state.check_cooldown(user(1), now + Duration::from_secs(60));
+
+        assert_eq!(state.prune_expired(now + Duration::from_secs(60)), 0);
+        assert_eq!(
+            state.check_cooldown(user(1), now + Duration::from_secs(61)),
+            Cooldown::Wait { minutes: 14 }
+        );
+
+        assert_eq!(
+            state.prune_expired(now + COOLDOWN_TIME + Duration::from_secs(1)),
+            2
+        );
+        assert_eq!(
+            state.check_cooldown(user(1), now + COOLDOWN_TIME + Duration::from_secs(1)),
+            Cooldown::Ready
         );
     }
 }

@@ -55,7 +55,7 @@ Create a `.env` file with the environment variables contained in the example.
 | `CHANNEL_ID` | no | Voice channel whose members are excluded |
 | `CLIENT_ID` | deploy only | Application ID for command registration |
 | `PORT` | no | Health server port (default `3000`) |
-| `LOG_LEVEL` | no | Any `tracing` filter directive, e.g. `info` or `fenbot=debug,serenity=warn` (default `debug`) |
+| `LOG_LEVEL` | no | Any `tracing` filter directive, e.g. `info` or `fenbot=debug,serenity=warn` (default `info`) |
 
 ### Running the Bot
 
@@ -79,6 +79,9 @@ cargo build --release
 
 `/fen` also accepts an optional `custom_message` string.
 
+The command is registered globally but only responds in the guild configured by
+`GUILD_ID`; invocations elsewhere get an ephemeral rejection.
+
 ## ⚙️ How It Works
 
 1. 🎯 User runs `/fen`
@@ -101,6 +104,9 @@ The bot includes a health check endpoint:
 
 - **URL**: `http://localhost:3000`
 - **Response**: `{"status":"OK","bot":true}`
+
+`bot` is `false` until the gateway reports ready and while a shard is
+disconnected, so the endpoint reflects the actual Discord connection.
 
 ## 🐳 Docker
 
