@@ -64,7 +64,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=fenbot-${{ steps.platform.outputs.slug }}
-          cache-to: type=gha,mode=max,scope=fenbot-${{ steps.platform.outputs.slug }}
+          cache-to: type=gha,mode=max,scope=fenbot-${{ steps.platform.outputs.slug }},ignore-error=true
 
       - name: Export digest
         run: |
