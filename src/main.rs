@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    net::{Ipv4Addr, Ipv6Addr},
+    sync::Arc,
+};
 
 use axum::{
     Router,
@@ -21,18 +24,42 @@ async fn main() -> Result<()> {
     let config = Arc::new(Config::from_env()?);
     let state = Arc::new(BotState::default());
 
-    let listener = TcpListener::bind(("0.0.0.0", config.port)).await?;
-    let port = listener.local_addr()?.port();
-    tracing::info!("Health server running on port {port}");
-
     let app = Router::new()
         .route("/", get(health))
         .with_state(Arc::clone(&state));
-    tokio::spawn(async move {
-        if let Err(err) = axum::serve(listener, app).await {
-            tracing::error!("Health server failed: {err:#}");
-        }
-    });
+
+    // Coolify's healthcheck resolves `localhost`, and BusyBox wget in Alpine
+    // tries `::1` before IPv4 without falling back. Listen on both stacks so
+    // either address answers. A dual-stack `[::]` socket may already accept
+    // IPv4, in which case the second bind fails with `AddrInUse`; that is fine.
+    let mut listeners = Vec::new();
+    match TcpListener::bind((Ipv6Addr::UNSPECIFIED, config.port)).await {
+        Ok(listener) => listeners.push(listener),
+        Err(err) => tracing::debug!("Health server could not bind [::]:{}: {err:#}", config.port),
+    }
+    match TcpListener::bind((Ipv4Addr::UNSPECIFIED, config.port)).await {
+        Ok(listener) => listeners.push(listener),
+        Err(err) if listeners.is_empty() => return Err(err.into()),
+        Err(err) => tracing::debug!(
+            "Health server could not bind 0.0.0.0:{}: {err:#}",
+            config.port
+        ),
+    }
+
+    let port = listeners
+        .first()
+        .and_then(|listener| listener.local_addr().ok())
+        .map_or(config.port, |addr| addr.port());
+    tracing::info!("Health server running on port {port}");
+
+    for listener in listeners {
+        let app = app.clone();
+        tokio::spawn(async move {
+            if let Err(err) = axum::serve(listener, app).await {
+                tracing::error!("Health server failed: {err:#}");
+            }
+        });
+    }
 
     let intents =
         GatewayIntents::GUILDS | GatewayIntents::GUILD_MEMBERS | GatewayIntents::GUILD_VOICE_STATES;
