@@ -94,9 +94,11 @@ fn spawn_cooldown_cleanup(state: Arc<BotState>) {
 
         loop {
             ticker.tick().await;
-            let removed = state.prune_expired(std::time::Instant::now());
-            if removed > 0 {
-                tracing::debug!("Pruned {removed} expired cooldown entries");
+            let now = std::time::Instant::now();
+            let removed = state.prune_expired(now);
+            let runs = state.prune_runs(now);
+            if removed > 0 || runs > 0 {
+                tracing::debug!("Pruned {removed} expired cooldowns and {runs} runs");
             }
         }
     });

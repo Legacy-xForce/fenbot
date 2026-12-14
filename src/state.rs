@@ -7,10 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serenity::model::id::UserId;
+use serenity::model::id::{ChannelId, MessageId, UserId};
 
 pub const COOLDOWN_TIME: Duration = Duration::from_secs(15 * 60);
 pub const SPAM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How long the buttons and lists of a finished `/fen` stay usable.
+pub const RUN_TTL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cooldown {
@@ -19,11 +21,30 @@ pub enum Cooldown {
     SpamLimit,
 }
 
+/// A member who pressed the "coming" button of a run.
+#[derive(Clone, Debug)]
+pub struct Coming {
+    pub user_id: UserId,
+    pub tag: String,
+    pub when: Option<String>,
+}
+
+/// Everything a finished `/fen` needs to keep answering its buttons.
+#[derive(Clone, Debug)]
+pub struct Run {
+    pub channel_id: ChannelId,
+    pub sent: Vec<String>,
+    pub failed: Vec<String>,
+    pub coming: Vec<Coming>,
+    pub started_at: Instant,
+}
+
 #[derive(Default)]
 pub struct BotState {
     cooldowns: Mutex<HashMap<UserId, Instant>>,
     spam: Mutex<HashMap<UserId, u32>>,
     in_flight: Mutex<HashSet<UserId>>,
+    runs: Mutex<HashMap<MessageId, Run>>,
     ready: AtomicBool,
 }
 
@@ -125,6 +146,74 @@ impl BotState {
         spam.retain(|user_id, _| cooldowns.contains_key(user_id));
 
         before - cooldowns.len()
+    }
+
+    /// Registers the summary message of a `/fen` run so its buttons can be
+    /// served later, keyed by the message they belong to.
+    pub fn open_run(&self, message_id: MessageId, channel_id: ChannelId, sent: Vec<String>) {
+        lock(&self.runs).insert(
+            message_id,
+            Run {
+                channel_id,
+                sent,
+                failed: Vec::new(),
+                coming: Vec::new(),
+                started_at: Instant::now(),
+            },
+        );
+    }
+
+    /// Stores the final outcome of a run once every DM has been attempted.
+    pub fn finish_run(&self, message_id: MessageId, sent: Vec<String>, failed: Vec<String>) {
+        if let Some(run) = lock(&self.runs).get_mut(&message_id) {
+            run.sent = sent;
+            run.failed = failed;
+        }
+    }
+
+    pub fn run(&self, message_id: MessageId) -> Option<Run> {
+        lock(&self.runs).get(&message_id).cloned()
+    }
+
+    /// Records that `user_id` is coming, replacing any previous answer from the
+    /// same user. Returns `false` when the run has already expired.
+    pub fn add_coming(
+        &self,
+        message_id: MessageId,
+        user_id: UserId,
+        tag: String,
+        when: Option<String>,
+    ) -> bool {
+        let mut runs = lock(&self.runs);
+        let Some(run) = runs.get_mut(&message_id) else {
+            return false;
+        };
+
+        match run
+            .coming
+            .iter_mut()
+            .find(|coming| coming.user_id == user_id)
+        {
+            Some(entry) => {
+                entry.tag = tag;
+                entry.when = when;
+            }
+            None => run.coming.push(Coming { user_id, tag, when }),
+        }
+        true
+    }
+
+    pub fn remove_run(&self, message_id: MessageId) {
+        lock(&self.runs).remove(&message_id);
+    }
+
+    /// Drops runs whose buttons are past their lifetime. Returns how many were
+    /// removed.
+    pub fn prune_runs(&self, now: Instant) -> usize {
+        let mut runs = lock(&self.runs);
+        let before = runs.len();
+        runs.retain(|_, run| now.saturating_duration_since(run.started_at) < RUN_TTL);
+        before - runs.len()
     }
 }
 
@@ -248,5 +337,41 @@ mod tests {
             state.check_cooldown(user(1), now + COOLDOWN_TIME + Duration::from_secs(1)),
             Cooldown::Ready
         );
+    }
+
+    fn message(id: u64) -> MessageId {
+        MessageId::new(id)
+    }
+
+    #[test]
+    fn coming_answers_are_deduplicated() {
+        let state = BotState::default();
+        state.open_run(message(1), ChannelId::new(2), vec!["pippo".into()]);
+
+        assert!(state.add_coming(message(1), user(3), "pippo".into(), Some("18:30".into())));
+        assert!(state.add_coming(message(1), user(3), "pippo".into(), None));
+
+        let run = state.run(message(1)).expect("run exists");
+        assert_eq!(run.coming.len(), 1);
+        assert_eq!(run.coming[0].when, None);
+    }
+
+    #[test]
+    fn coming_on_unknown_run_is_rejected() {
+        let state = BotState::default();
+        assert!(!state.add_coming(message(1), user(3), "pippo".into(), None));
+    }
+
+    #[test]
+    fn prune_removes_expired_runs() {
+        let state = BotState::default();
+        state.open_run(message(1), ChannelId::new(2), Vec::new());
+
+        assert_eq!(state.prune_runs(Instant::now()), 0);
+        assert_eq!(
+            state.prune_runs(Instant::now() + RUN_TTL + Duration::from_secs(1)),
+            1
+        );
+        assert!(state.run(message(1)).is_none());
     }
 }
