@@ -28,9 +28,10 @@ COPY --from=build --chown=appuser:appuser /usr/src/app/target/release/fenbot ./f
 COPY --from=build --chown=appuser:appuser /usr/src/app/target/release/deploy ./deploy
 
 USER appuser
+# The default is 3000, but deployments (e.g. Coolify) commonly override PORT.
 EXPOSE 3000/tcp
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD wget -q --spider http://127.0.0.1:3000/ || exit 1
+  CMD wget -q --spider "http://127.0.0.1:${PORT:-3000}/" || exit 1
 
 ENTRYPOINT ["./fenbot"]
