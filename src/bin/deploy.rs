@@ -21,6 +21,14 @@ async fn main() -> Result<()> {
             )
             .max_length(MAX_CUSTOM_MESSAGE_CHARS)
             .required(false),
+        )
+        .add_option(
+            CreateCommandOption::new(
+                CommandOptionType::Boolean,
+                "dry_run",
+                "Mostra chi riceverebbe il DM senza inviarlo",
+            )
+            .required(false),
         );
 
     println!("Registering slash commands...");

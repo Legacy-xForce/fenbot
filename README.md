@@ -11,6 +11,15 @@
 ## ✨ Features
 
 - 💬 **Mass DM Command**: Send messages to all users with a specific role
+- 🖼️ **Embed Responses**: Every reply, summary and announcement is a rich embed
+- 🕑 **"Sto arrivando" Button**: The button in each DM lets recipients say they are
+  coming, with an optional free-text time (`18:30`, `tra 10 minuti`, …)
+- 🔊 **Voice Member List**: The summary lists who is in the configured voice
+  channel (and was therefore skipped), with mute/deaf/stream/video icons
+- 👥 **Paginated Member List**: Who got the DM and who could not be reached
+- 🧪 **Dry Run**: `dry_run` previews recipients without sending anything or
+  consuming the cooldown
+- 📈 **Live Progress**: The deferred reply updates while the DMs are going out
 - ⏰ **Smart Cooldowns**: 15-minute cooldown system to prevent spam
 - 🚫 **Anti-Pertichini Protection**: Automatic timeout for spam attempts
 - 🏥 **Health Check**: Built-in HTTP server for monitoring
@@ -77,7 +86,11 @@ cargo build --release
 | ------- | ----------------------------------------------- | ---------- |
 | `/fen`  | 📨 Send "fen" to all users with the target role | 15 minutes |
 
-`/fen` also accepts an optional `custom_message` string.
+`/fen` also accepts:
+
+- `custom_message` (string, optional): text sent instead of the default `fen`
+- `dry_run` (boolean, optional): list who would receive the DM without sending
+  anything or consuming the cooldown
 
 The command is registered globally but only responds in the guild configured by
 `GUILD_ID`; invocations elsewhere get an ephemeral rejection.
@@ -87,9 +100,12 @@ The command is registered globally but only responds in the guild configured by
 1. 🎯 User runs `/fen`
 2. 🔍 Bot checks for cooldown and spam protection
 3. 📋 Fetches all members with the specified role
-4. 💌 Sends a DM to each member, excluding the caller and anyone in the
-   configured voice channel
-5. ✅ Reports success with the member count and a button to list recipients
+4. 💌 Sends a DM to each member, excluding the caller, bots and anyone in the
+   configured voice channel; every DM carries a **Sto arrivando** button
+5. 🕑 Pressing it opens a modal with an optional time; the answer is announced
+   in the voice channel text chat (fallback: the command channel)
+6. ✅ Reports an embed summary with the member count, failures, duration, the
+   members skipped because they are in voice, and paginated recipient lists
 
 ## 🛡️ Anti-Spam Features
 
