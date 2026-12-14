@@ -112,6 +112,9 @@ docker run --env-file .env -p 3000:3000 fenbot
 The image builds both `fenbot` and `deploy`. Run the deploy binary once with
 `docker run --env-file .env fenbot ./deploy`.
 
+CI publishes multi-arch images to GHCR for `linux/amd64` and `linux/arm64`. To
+build both locally, use `docker buildx build --platform linux/amd64,linux/arm64 -t fenbot .`.
+
 ## 🤝 Contributing
 
 Contributions are welcome! Feel free to:
