@@ -9,6 +9,7 @@ async fn main() -> Result<()> {
 
     let config = DeployConfig::from_env()?;
     let http = Http::new(&config.token);
+    http.set_application_id(config.client_id);
 
     let command = CreateCommand::new("fen")
         .description("fenna tutti gli utenti col ruolo")
@@ -23,7 +24,9 @@ async fn main() -> Result<()> {
 
     println!("Registering slash commands...");
 
-    http.create_global_command(&command).await?;
+    // Bulk overwrite matches the old deploy script: re-running it replaces the
+    // registered command set instead of failing on the existing `/fen` entry.
+    http.create_global_commands(&[command]).await?;
 
     println!("Slash commands registered successfully");
     println!("Client ID: {}", config.client_id);

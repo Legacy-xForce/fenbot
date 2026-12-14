@@ -28,7 +28,7 @@
 
 ```bash
 # Clone the repository
-git clone https://github.com/iQuickDev/fenbot
+git clone https://github.com/Legacy-xForce/fenbot
 cd fenbot
 
 # Set up environment variables
