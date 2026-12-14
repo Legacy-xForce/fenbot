@@ -1,11 +1,11 @@
 <div align="center">
   <h1>🤖 FenBot 🔥</h1>
   <p><em>The ultimate Discord bot for mass messaging mayhem</em></p>
-  <p><em>100% vibe coded</em></p>
+  <p><em>100% vibe coded, now in Rust</em></p>
 
+![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)
 ![Discord](https://img.shields.io/badge/Discord-Bot-7289da?style=for-the-badge&logo=discord&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
-![Bun](https://img.shields.io/badge/Bun-000000?style=for-the-badge&logo=bun&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 </div>
 
 ## ✨ Features
@@ -14,13 +14,13 @@
 - ⏰ **Smart Cooldowns**: 15-minute cooldown system to prevent spam
 - 🚫 **Anti-Pertichini Protection**: Automatic timeout for spam attempts
 - 🏥 **Health Check**: Built-in HTTP server for monitoring
-- 🛡️ **Error Handling**: Robust error management (not even a try/catch block in sight...)
+- 🛡️ **Error Handling**: Colored error reports with span traces via `color-eyre`
 
 ## 🚀 Quick Start
 
 ### Prerequisites
 
-- Bun latest 📦
+- Rust stable (tested with 1.100) 📦
 - Discord Bot Token 🔑
 - A Discord server with proper permissions 🏠
 
@@ -31,30 +31,44 @@
 git clone https://github.com/iQuickDev/fenbot
 cd fenbot
 
-# Install dependencies
-bun install
-
 # Set up environment variables
 cp .env.example .env
 # Then edit .env with your credentials
+
+# Build
+cargo build --release
 ```
+
+Members are fetched through the REST API, so the bot needs the **Server Members
+Intent** enabled in the Discord Developer Portal. Voice-channel exclusion uses
+gateway voice states and the **Server Voice States Intent**.
 
 ### Environment Setup
 
-Create a `.env` file with the environment variables contained in the example
+Create a `.env` file with the environment variables contained in the example.
+
+| Variable | Required | Description |
+| -------- | -------- | ----------- |
+| `DISCORD_TOKEN` | yes | Bot token |
+| `GUILD_ID` | yes | Guild used by `/fen` |
+| `ROLE_ID` | yes | Role whose members receive DMs |
+| `CHANNEL_ID` | no | Voice channel whose members are excluded |
+| `CLIENT_ID` | deploy only | Application ID for command registration |
+| `PORT` | no | Health server port (default `3000`) |
+| `LOG_LEVEL` | no | Any `tracing` filter directive, e.g. `info` or `fenbot=debug,serenity=warn` (default `debug`) |
 
 ### Running the Bot
 
 ```bash
-# Install the dependencies
-bun install
+# Register the slash command (needs CLIENT_ID)
+cargo run --bin deploy
 
 # Development
-bun run dev
+cargo run
 
 # Production
-bun run build
-bun start
+cargo build --release
+./target/release/fenbot
 ```
 
 ## 🎮 Commands
@@ -63,26 +77,40 @@ bun start
 | ------- | ----------------------------------------------- | ---------- |
 | `/fen`  | 📨 Send "fen" to all users with the target role | 15 minutes |
 
+`/fen` also accepts an optional `custom_message` string.
+
 ## ⚙️ How It Works
 
-1. 🎯 User runs `/fen` command
+1. 🎯 User runs `/fen`
 2. 🔍 Bot checks for cooldown and spam protection
 3. 📋 Fetches all members with the specified role
-4. 💌 Sends DM to each member
-5. ✅ Reports success with member count
+4. 💌 Sends a DM to each member, excluding the caller and anyone in the
+   configured voice channel
+5. ✅ Reports success with the member count and a button to list recipients
 
 ## 🛡️ Anti-Spam Features
 
 - **Cooldown System**: 15-minute wait between uses
 - **Pertichini Detection**: 3 attempts during cooldown = 5-minute timeout
 - **Auto-Moderation**: Automatic member timeout for spam
+- **No lost cooldowns**: failed runs do not consume the cooldown
 
 ## 📊 Health Monitoring
 
 The bot includes a health check endpoint:
 
 - **URL**: `http://localhost:3000`
-- **Response**: Bot status and readiness
+- **Response**: `{"status":"OK","bot":true}`
+
+## 🐳 Docker
+
+```bash
+docker build -t fenbot .
+docker run --env-file .env -p 3000:3000 fenbot
+```
+
+The image builds both `fenbot` and `deploy`. Run the deploy binary once with
+`docker run --env-file .env fenbot ./deploy`.
 
 ## 🤝 Contributing
 
@@ -92,9 +120,12 @@ Contributions are welcome! Feel free to:
 - 💡 Suggest features
 - 🔧 Submit pull requests
 
+Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`
+before opening a PR.
+
 ---
 
 <div align="center">
-  <p>Made with Claude 4 Sonnet and 35 minutes of vibe coding</p>
+  <p>Made with Claude 4 Sonnet and 35 minutes of vibe coding, then ported to Rust</p>
   <p><em>"Fen responsibly!"</em> 😄</p>
 </div>
