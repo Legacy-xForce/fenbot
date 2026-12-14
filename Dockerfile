@@ -3,10 +3,20 @@ WORKDIR /usr/src/app
 
 RUN apk add --no-cache musl-dev
 
+# Compile dependencies against a stub crate first, so changes to the actual
+# source can reuse this layer from the CI layer cache.
 COPY Cargo.toml Cargo.lock ./
+RUN mkdir -p src/bin \
+	&& printf 'fn main() {}\n' > src/main.rs \
+	&& : > src/lib.rs \
+	&& printf 'fn main() {}\n' > src/bin/deploy.rs \
+	&& cargo build --release --locked
+
 COPY src ./src
 
-RUN cargo build --release --locked
+# Replace the stubs and force Cargo to rebuild the application crates.
+RUN touch src/main.rs src/lib.rs src/bin/deploy.rs \
+	&& cargo build --release --locked
 
 FROM alpine:3.24.4 AS release
 WORKDIR /usr/src/app
