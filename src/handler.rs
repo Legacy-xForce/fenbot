@@ -5,8 +5,9 @@ use serenity::{
         ActionRowComponent, ButtonStyle, ChannelId, CommandInteraction, ComponentInteraction,
         Context, CreateActionRow, CreateAllowedMentions, CreateButton, CreateEmbed,
         CreateInputText, CreateInteractionResponse, CreateInteractionResponseMessage,
-        CreateMessage, CreateModal, EditInteractionResponse, EventHandler, InputTextStyle,
+        CreateMessage, CreateModal, EditInteractionResponse, EventHandler, GuildId, InputTextStyle,
         Interaction, MessageId, ModalInteraction, Ready, ResumedEvent, ShardStageUpdateEvent,
+        UserId,
     },
     async_trait,
     gateway::ConnectionStage,
@@ -55,20 +56,31 @@ impl Handler {
         }
 
         // The command is registered globally, so it also shows up in every
-        // other guild the bot has been invited to. Only the configured guild
-        // may trigger the mass DM.
-        if command.guild_id != Some(self.config.guild_id) {
+        // other guild the bot has been invited to and in DMs. Only the
+        // configured guild, or a DM from one of its members, may trigger the
+        // mass DM.
+        let allowed = match command.guild_id {
+            Some(guild_id) => guild_id == self.config.guild_id,
+            None => is_guild_member(ctx, self.config.guild_id, command.user.id).await,
+        };
+        if !allowed {
             tracing::warn!(
                 guild_id = ?command.guild_id,
+                user_id = %command.user.id,
                 "Ignoring /fen outside the configured guild"
             );
+            let embed = if command.guild_id.is_none() {
+                messages::not_in_guild()
+            } else {
+                messages::wrong_guild()
+            };
             let response = CreateInteractionResponse::Message(
                 CreateInteractionResponseMessage::new()
-                    .embed(messages::wrong_guild())
+                    .embed(embed)
                     .ephemeral(true),
             );
             if let Err(err) = command.create_response(&ctx.http, response).await {
-                tracing::error!("Failed to reject /fen from another guild: {err:#}");
+                tracing::error!("Failed to reject /fen from another guild or DM: {err:#}");
             }
             return;
         }
@@ -239,6 +251,28 @@ impl Handler {
             .await
         {
             tracing::error!("Failed to confirm coming: {err:#}");
+        }
+    }
+}
+
+async fn is_guild_member(ctx: &Context, guild_id: GuildId, user_id: UserId) -> bool {
+    if ctx
+        .cache
+        .guild(guild_id)
+        .is_some_and(|guild| guild.members.contains_key(&user_id))
+    {
+        return true;
+    }
+
+    match guild_id.member(&ctx.http, user_id).await {
+        Ok(_) => true,
+        Err(err) => {
+            tracing::debug!(
+                guild_id = %guild_id,
+                user_id = %user_id,
+                "User is not a member of the configured guild: {err:#}"
+            );
+            false
         }
     }
 }

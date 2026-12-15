@@ -93,7 +93,8 @@ cargo build --release
   anything or consuming the cooldown
 
 The command is registered globally but only responds in the guild configured by
-`GUILD_ID`; invocations elsewhere get an ephemeral rejection.
+`GUILD_ID` or in a DM from a member of that guild; invocations in other guilds
+or in DMs from non-members get an ephemeral rejection.
 
 ## ⚙️ How It Works
 

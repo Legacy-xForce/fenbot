@@ -108,6 +108,11 @@ pub fn wrong_guild() -> CreateEmbed {
         .description("Questo comando funziona solo nel server configurato.")
 }
 
+pub fn not_in_guild() -> CreateEmbed {
+    embed("🚫 Server sbagliato", ERROR)
+        .description("Questo comando funziona solo se sei nel server configurato.")
+}
+
 pub fn expired() -> CreateEmbed {
     embed("⌛ Scaduto", WARNING).description("Questo fen è scaduto, rilancia /fen.")
 }
