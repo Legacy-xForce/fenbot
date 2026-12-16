@@ -9,8 +9,8 @@ use futures::{StreamExt, TryStreamExt, stream};
 use serenity::all::{
     ButtonStyle, Channel, ChannelType, CommandInteraction, Context, CreateActionRow,
     CreateAllowedMentions, CreateButton, CreateEmbed, CreateInteractionResponse,
-    CreateInteractionResponseMessage, CreateMessage, EditInteractionResponse, EditMember, Http,
-    Member, MessageId, Timestamp, UserId, VoiceState,
+    CreateInteractionResponseMessage, CreateMessage, EditInteractionResponse, EditMember, Member,
+    MessageId, Timestamp, UserId, VoiceState,
 };
 use tracing::{error, info, warn};
 
@@ -20,8 +20,6 @@ use crate::{
     state::{BotState, Cooldown, SPAM_TIMEOUT, lock},
 };
 
-/// The interaction token (and with it the summary buttons) lives 15 minutes.
-const BUTTON_TTL: Duration = Duration::from_secs(14 * 60);
 const DM_CONCURRENCY: usize = 10;
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(2);
 /// Leaves room under Discord's 2000 character message limit for the
@@ -195,7 +193,9 @@ async fn run(
             EditInteractionResponse::new().embed(messages::progress(0, total)),
         )
         .await?;
-    state.open_run(progress.id, command.channel_id, planned);
+    state
+        .open_run(progress.id, command.channel_id, planned)
+        .await?;
     state.start_cooldown(user_id, Instant::now());
 
     let dm_prefix = messages::dm_content(&command.user.name, custom_message);
@@ -257,7 +257,9 @@ async fn run(
 
     let sent = lock(&succeeded).clone();
     let failed_list = lock(&failed).clone();
-    state.finish_run(progress.id, sent.clone(), failed_list.clone());
+    state
+        .finish_run(progress.id, sent.clone(), failed_list.clone())
+        .await?;
 
     let voice = voice_lines(config, &targets.voice);
     let summary = messages::summary(
@@ -273,57 +275,22 @@ async fn run(
         .edit_response(
             &ctx.http,
             EditInteractionResponse::new()
-                .embed(summary.clone())
-                .components(vec![summary_row(progress.id, false)]),
+                .embed(summary)
+                .components(vec![summary_row(progress.id)]),
         )
         .await?;
-
-    spawn_expiry(
-        command.clone(),
-        Arc::clone(&ctx.http),
-        Arc::clone(state),
-        progress.id,
-        summary,
-    );
 
     Ok(())
 }
 
-fn spawn_expiry(
-    command: CommandInteraction,
-    http: Arc<Http>,
-    state: Arc<BotState>,
-    run_id: MessageId,
-    summary: CreateEmbed,
-) {
-    tokio::spawn(async move {
-        tokio::time::sleep(BUTTON_TTL).await;
-        state.remove_run(run_id);
-
-        if let Err(err) = command
-            .edit_response(
-                &http,
-                EditInteractionResponse::new()
-                    .embed(summary)
-                    .components(vec![summary_row(run_id, true)]),
-            )
-            .await
-        {
-            error!("Failed to disable summary buttons: {err:#}");
-        }
-    });
-}
-
-fn summary_row(run_id: MessageId, disabled: bool) -> CreateActionRow {
+fn summary_row(run_id: MessageId) -> CreateActionRow {
     CreateActionRow::Buttons(vec![
         CreateButton::new(messages::members_page_id(run_id, 0))
             .label(messages::BUTTON_LABEL)
-            .style(ButtonStyle::Secondary)
-            .disabled(disabled),
+            .style(ButtonStyle::Secondary),
         CreateButton::new(messages::coming_list_id(run_id))
             .label(messages::COMING_LIST_LABEL)
-            .style(ButtonStyle::Secondary)
-            .disabled(disabled),
+            .style(ButtonStyle::Secondary),
     ])
 }
 

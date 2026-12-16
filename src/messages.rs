@@ -287,8 +287,6 @@ pub fn dry_run(recipients: &[String], voice: Option<&[String]>) -> CreateEmbed {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use serenity::all::ChannelId;
 
     use super::*;
@@ -300,7 +298,6 @@ mod tests {
             sent: (0..45).map(|i| format!("user{i}")).collect(),
             failed: vec!["closed".into()],
             coming: Vec::new(),
-            started_at: Instant::now(),
         };
         assert_eq!(member_page_count(&run), 2);
 

@@ -21,6 +21,8 @@
   consuming the cooldown
 - 📈 **Live Progress**: The deferred reply updates while the DMs are going out
 - ⏰ **Smart Cooldowns**: 15-minute cooldown system to prevent spam
+- 💾 **Persistent Runs**: Summary buttons and "Sto arrivando" answers are stored
+  in SQLite and keep working after restarts
 - 🚫 **Anti-Pertichini Protection**: Automatic timeout for spam attempts
 - 🏥 **Health Check**: Built-in HTTP server for monitoring
 - 🛡️ **Error Handling**: Colored error reports with span traces via `color-eyre`
@@ -65,6 +67,7 @@ Create a `.env` file with the environment variables contained in the example.
 | `CLIENT_ID` | deploy only | Application ID for command registration |
 | `PORT` | no | Health server port (default `3000`) |
 | `LOG_LEVEL` | no | Any `tracing` filter directive, e.g. `info` or `fenbot=debug,serenity=warn` (default `info`) |
+| `DATABASE_PATH` | no | SQLite database file (default `fenbot.db`, container default `/data/fenbot.db`) |
 
 ### Running the Bot
 
@@ -107,6 +110,8 @@ or in DMs from non-members get an ephemeral rejection.
    in the voice channel text chat (fallback: the command channel)
 6. ✅ Reports an embed summary with the member count, failures, duration, the
    members skipped because they are in voice, and paginated recipient lists
+7. 💾 Stores the run in SQLite so the summary and "Sto arrivando" buttons keep
+   working indefinitely, including across restarts
 
 ## 🛡️ Anti-Spam Features
 
@@ -129,10 +134,13 @@ disconnected, so the endpoint reflects the actual Discord connection.
 
 ```bash
 docker build -t fenbot .
-docker run --env-file .env -p 3000:3000 fenbot
+docker run --env-file .env -p 3000:3000 -v fenbot-data:/data fenbot
 ```
 
-The image builds both `fenbot` and `deploy`. Run the deploy binary once with
+Mount a persistent volume at `/data` (the image sets
+`DATABASE_PATH=/data/fenbot.db` by default); without it the SQLite database is
+lost when the container is recreated. The image builds both `fenbot` and
+`deploy`. Run the deploy binary once with
 `docker run --env-file .env fenbot ./deploy`.
 
 CI publishes multi-arch images to GHCR for `linux/amd64` and `linux/arm64`. To

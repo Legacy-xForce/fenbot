@@ -108,9 +108,17 @@ impl Handler {
         component: &ComponentInteraction,
         run_id: MessageId,
     ) {
-        if self.state.run(run_id).is_none() {
-            respond_ephemeral(ctx, component, messages::expired()).await;
-            return;
+        match self.state.run(run_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                respond_ephemeral(ctx, component, messages::expired()).await;
+                return;
+            }
+            Err(err) => {
+                tracing::error!("Failed to load run {run_id}: {err:#}");
+                respond_ephemeral(ctx, component, messages::error(&format!("{err:#}"))).await;
+                return;
+            }
         }
 
         let modal = CreateModal::new(
@@ -143,9 +151,17 @@ impl Handler {
         run_id: MessageId,
         page: usize,
     ) {
-        let Some(run) = self.state.run(run_id) else {
-            respond_ephemeral(ctx, component, messages::expired()).await;
-            return;
+        let run = match self.state.run(run_id).await {
+            Ok(Some(run)) => run,
+            Ok(None) => {
+                respond_ephemeral(ctx, component, messages::expired()).await;
+                return;
+            }
+            Err(err) => {
+                tracing::error!("Failed to load run {run_id}: {err:#}");
+                respond_ephemeral(ctx, component, messages::error(&format!("{err:#}"))).await;
+                return;
+            }
         };
 
         let pages = messages::member_page_count(&run);
@@ -184,9 +200,17 @@ impl Handler {
         component: &ComponentInteraction,
         run_id: MessageId,
     ) {
-        let Some(run) = self.state.run(run_id) else {
-            respond_ephemeral(ctx, component, messages::expired()).await;
-            return;
+        let run = match self.state.run(run_id).await {
+            Ok(Some(run)) => run,
+            Ok(None) => {
+                respond_ephemeral(ctx, component, messages::expired()).await;
+                return;
+            }
+            Err(err) => {
+                tracing::error!("Failed to load run {run_id}: {err:#}");
+                respond_ephemeral(ctx, component, messages::error(&format!("{err:#}"))).await;
+                return;
+            }
         };
 
         respond_ephemeral(ctx, component, messages::coming_list(&run.coming)).await;
@@ -219,19 +243,36 @@ impl Handler {
             return;
         }
 
-        let Some(run) = self.state.run(run_id) else {
-            let _ = modal
-                .edit_response(
-                    &ctx.http,
-                    EditInteractionResponse::new().embed(messages::expired()),
-                )
-                .await;
-            return;
+        let run = match self.state.run(run_id).await {
+            Ok(Some(run)) => run,
+            Ok(None) => {
+                edit_modal_response(ctx, modal, messages::expired()).await;
+                return;
+            }
+            Err(err) => {
+                tracing::error!("Failed to load run {run_id}: {err:#}");
+                edit_modal_response(ctx, modal, messages::error(&format!("{err:#}"))).await;
+                return;
+            }
         };
 
         let tag = modal.user.tag();
-        self.state
-            .add_coming(run_id, modal.user.id, tag.clone(), when.clone());
+        match self
+            .state
+            .add_coming(run_id, modal.user.id, tag.clone(), when.clone())
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                edit_modal_response(ctx, modal, messages::expired()).await;
+                return;
+            }
+            Err(err) => {
+                tracing::error!("Failed to save coming for run {run_id}: {err:#}");
+                edit_modal_response(ctx, modal, messages::error(&format!("{err:#}"))).await;
+                return;
+            }
+        }
 
         let announcement = messages::coming(&tag, when.as_deref());
         let primary = self.config.channel_id.unwrap_or(run.channel_id);
@@ -246,12 +287,7 @@ impl Handler {
             messages::coming_announce_failed()
         };
 
-        if let Err(err) = modal
-            .edit_response(&ctx.http, EditInteractionResponse::new().embed(embed))
-            .await
-        {
-            tracing::error!("Failed to confirm coming: {err:#}");
-        }
+        edit_modal_response(ctx, modal, embed).await;
     }
 }
 
@@ -301,5 +337,14 @@ async fn respond_ephemeral(ctx: &Context, component: &ComponentInteraction, embe
     );
     if let Err(err) = component.create_response(&ctx.http, response).await {
         tracing::error!("Failed to respond to component interaction: {err:#}");
+    }
+}
+
+async fn edit_modal_response(ctx: &Context, modal: &ModalInteraction, embed: CreateEmbed) {
+    if let Err(err) = modal
+        .edit_response(&ctx.http, EditInteractionResponse::new().embed(embed))
+        .await
+    {
+        tracing::error!("Failed to respond to modal interaction: {err:#}");
     }
 }

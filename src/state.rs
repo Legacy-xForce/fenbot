@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -7,12 +8,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+use color_eyre::eyre::{Result, WrapErr};
+use serde::{Deserialize, Serialize};
 use serenity::model::id::{ChannelId, MessageId, UserId};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 
 pub const COOLDOWN_TIME: Duration = Duration::from_secs(15 * 60);
 pub const SPAM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// How long the buttons and lists of a finished `/fen` stay usable.
-pub const RUN_TTL: Duration = Duration::from_secs(15 * 60);
+
+const CREATE_RUNS_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS runs (
+    message_id INTEGER PRIMARY KEY NOT NULL,
+    channel_id INTEGER NOT NULL,
+    sent TEXT NOT NULL,
+    failed TEXT NOT NULL,
+    coming TEXT NOT NULL
+)";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cooldown {
@@ -36,15 +47,40 @@ pub struct Run {
     pub sent: Vec<String>,
     pub failed: Vec<String>,
     pub coming: Vec<Coming>,
-    pub started_at: Instant,
 }
 
-#[derive(Default)]
+#[derive(Serialize, Deserialize)]
+struct StoredComing {
+    user_id: u64,
+    tag: String,
+    when: Option<String>,
+}
+
+impl From<StoredComing> for Coming {
+    fn from(stored: StoredComing) -> Self {
+        Self {
+            user_id: UserId::new(stored.user_id),
+            tag: stored.tag,
+            when: stored.when,
+        }
+    }
+}
+
+impl From<&Coming> for StoredComing {
+    fn from(coming: &Coming) -> Self {
+        Self {
+            user_id: coming.user_id.get(),
+            tag: coming.tag.clone(),
+            when: coming.when.clone(),
+        }
+    }
+}
+
 pub struct BotState {
+    pool: SqlitePool,
     cooldowns: Mutex<HashMap<UserId, Instant>>,
     spam: Mutex<HashMap<UserId, u32>>,
     in_flight: Mutex<HashSet<UserId>>,
-    runs: Mutex<HashMap<MessageId, Run>>,
     ready: AtomicBool,
 }
 
@@ -65,6 +101,53 @@ impl Drop for RunGuard<'_> {
 }
 
 impl BotState {
+    /// Opens (creating it if missing) the SQLite database backing the runs.
+    pub async fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).wrap_err_with(|| {
+                format!("Failed to create database directory {}", parent.display())
+            })?;
+        }
+
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .busy_timeout(Duration::from_secs(5));
+
+        Self::open_with(options).await
+    }
+
+    #[cfg(test)]
+    pub async fn in_memory() -> Result<Self> {
+        Self::open_with(SqliteConnectOptions::new().in_memory(true)).await
+    }
+
+    async fn open_with(options: SqliteConnectOptions) -> Result<Self> {
+        // A single connection keeps the tiny workload serialized, so SQLite
+        // never sees write-lock contention and in-memory tests share one DB.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .wrap_err("Failed to open SQLite database")?;
+
+        sqlx::query(CREATE_RUNS_TABLE)
+            .execute(&pool)
+            .await
+            .wrap_err("Failed to initialize SQLite schema")?;
+
+        Ok(Self {
+            pool,
+            cooldowns: Mutex::default(),
+            spam: Mutex::default(),
+            in_flight: Mutex::default(),
+            ready: AtomicBool::new(false),
+        })
+    }
+
     pub fn set_ready(&self, ready: bool) {
         self.ready.store(ready, Ordering::SeqCst);
     }
@@ -150,70 +233,124 @@ impl BotState {
 
     /// Registers the summary message of a `/fen` run so its buttons can be
     /// served later, keyed by the message they belong to.
-    pub fn open_run(&self, message_id: MessageId, channel_id: ChannelId, sent: Vec<String>) {
-        lock(&self.runs).insert(
-            message_id,
-            Run {
-                channel_id,
-                sent,
-                failed: Vec::new(),
-                coming: Vec::new(),
-                started_at: Instant::now(),
-            },
-        );
+    pub async fn open_run(
+        &self,
+        message_id: MessageId,
+        channel_id: ChannelId,
+        sent: Vec<String>,
+    ) -> Result<()> {
+        let sent = serde_json::to_string(&sent).wrap_err("Failed to serialize sent list")?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO runs (message_id, channel_id, sent, failed, coming)
+             VALUES (?, ?, ?, '[]', '[]')",
+        )
+        .bind(message_id.get() as i64)
+        .bind(channel_id.get() as i64)
+        .bind(sent)
+        .execute(&self.pool)
+        .await
+        .wrap_err("Failed to store run")?;
+        Ok(())
     }
 
     /// Stores the final outcome of a run once every DM has been attempted.
-    pub fn finish_run(&self, message_id: MessageId, sent: Vec<String>, failed: Vec<String>) {
-        if let Some(run) = lock(&self.runs).get_mut(&message_id) {
-            run.sent = sent;
-            run.failed = failed;
-        }
+    pub async fn finish_run(
+        &self,
+        message_id: MessageId,
+        sent: Vec<String>,
+        failed: Vec<String>,
+    ) -> Result<()> {
+        let sent = serde_json::to_string(&sent).wrap_err("Failed to serialize sent list")?;
+        let failed = serde_json::to_string(&failed).wrap_err("Failed to serialize failed list")?;
+        sqlx::query("UPDATE runs SET sent = ?, failed = ? WHERE message_id = ?")
+            .bind(sent)
+            .bind(failed)
+            .bind(message_id.get() as i64)
+            .execute(&self.pool)
+            .await
+            .wrap_err("Failed to update run outcome")?;
+        Ok(())
     }
 
-    pub fn run(&self, message_id: MessageId) -> Option<Run> {
-        lock(&self.runs).get(&message_id).cloned()
+    pub async fn run(&self, message_id: MessageId) -> Result<Option<Run>> {
+        let row: Option<(i64, String, String, String)> = sqlx::query_as(
+            "SELECT channel_id, sent, failed, coming FROM runs WHERE message_id = ?",
+        )
+        .bind(message_id.get() as i64)
+        .fetch_optional(&self.pool)
+        .await
+        .wrap_err("Failed to load run")?;
+
+        let Some((channel_id, sent, failed, coming)) = row else {
+            return Ok(None);
+        };
+
+        let sent: Vec<String> =
+            serde_json::from_str(&sent).wrap_err("Failed to deserialize sent list")?;
+        let failed: Vec<String> =
+            serde_json::from_str(&failed).wrap_err("Failed to deserialize failed list")?;
+        let coming: Vec<StoredComing> =
+            serde_json::from_str(&coming).wrap_err("Failed to deserialize coming list")?;
+
+        Ok(Some(Run {
+            channel_id: ChannelId::new(channel_id as u64),
+            sent,
+            failed,
+            coming: coming.into_iter().map(Coming::from).collect(),
+        }))
     }
 
     /// Records that `user_id` is coming, replacing any previous answer from the
-    /// same user. Returns `false` when the run has already expired.
-    pub fn add_coming(
+    /// same user. Returns `false` when the run does not exist.
+    pub async fn add_coming(
         &self,
         message_id: MessageId,
         user_id: UserId,
         tag: String,
         when: Option<String>,
-    ) -> bool {
-        let mut runs = lock(&self.runs);
-        let Some(run) = runs.get_mut(&message_id) else {
-            return false;
+    ) -> Result<bool> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .wrap_err("Failed to begin transaction")?;
+
+        let row: Option<(String,)> = sqlx::query_as("SELECT coming FROM runs WHERE message_id = ?")
+            .bind(message_id.get() as i64)
+            .fetch_optional(&mut *tx)
+            .await
+            .wrap_err("Failed to load coming list")?;
+
+        let Some((coming,)) = row else {
+            return Ok(false);
         };
 
-        match run
-            .coming
+        let mut coming: Vec<StoredComing> =
+            serde_json::from_str(&coming).wrap_err("Failed to deserialize coming list")?;
+
+        let new_entry = StoredComing {
+            user_id: user_id.get(),
+            tag,
+            when,
+        };
+        match coming
             .iter_mut()
-            .find(|coming| coming.user_id == user_id)
+            .find(|entry| entry.user_id == user_id.get())
         {
-            Some(entry) => {
-                entry.tag = tag;
-                entry.when = when;
-            }
-            None => run.coming.push(Coming { user_id, tag, when }),
+            Some(entry) => *entry = new_entry,
+            None => coming.push(new_entry),
         }
-        true
-    }
 
-    pub fn remove_run(&self, message_id: MessageId) {
-        lock(&self.runs).remove(&message_id);
-    }
+        let coming = serde_json::to_string(&coming).wrap_err("Failed to serialize coming list")?;
+        sqlx::query("UPDATE runs SET coming = ? WHERE message_id = ?")
+            .bind(coming)
+            .bind(message_id.get() as i64)
+            .execute(&mut *tx)
+            .await
+            .wrap_err("Failed to update coming list")?;
 
-    /// Drops runs whose buttons are past their lifetime. Returns how many were
-    /// removed.
-    pub fn prune_runs(&self, now: Instant) -> usize {
-        let mut runs = lock(&self.runs);
-        let before = runs.len();
-        runs.retain(|_, run| now.saturating_duration_since(run.started_at) < RUN_TTL);
-        before - runs.len()
+        tx.commit().await.wrap_err("Failed to commit transaction")?;
+        Ok(true)
     }
 }
 
@@ -229,18 +366,22 @@ mod tests {
         UserId::new(id)
     }
 
-    #[test]
-    fn allows_when_no_cooldown_exists() {
-        let state = BotState::default();
+    fn message(id: u64) -> MessageId {
+        MessageId::new(id)
+    }
+
+    #[tokio::test]
+    async fn allows_when_no_cooldown_exists() {
+        let state = BotState::in_memory().await.unwrap();
         assert_eq!(
             state.check_cooldown(user(1), Instant::now()),
             Cooldown::Ready
         );
     }
 
-    #[test]
-    fn reports_waiting_and_triggers_on_third_attempt() {
-        let state = BotState::default();
+    #[tokio::test]
+    async fn reports_waiting_and_triggers_on_third_attempt() {
+        let state = BotState::in_memory().await.unwrap();
         let now = Instant::now();
         state.start_cooldown(user(1), now);
 
@@ -258,9 +399,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn expired_cooldown_resets_spam_counter() {
-        let state = BotState::default();
+    #[tokio::test]
+    async fn expired_cooldown_resets_spam_counter() {
+        let state = BotState::in_memory().await.unwrap();
         let now = Instant::now();
         state.start_cooldown(user(1), now);
 
@@ -277,9 +418,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn spam_timeout_never_shortens_cooldown() {
-        let state = BotState::default();
+    #[tokio::test]
+    async fn spam_timeout_never_shortens_cooldown() {
+        let state = BotState::in_memory().await.unwrap();
         let now = Instant::now();
         state.start_cooldown(user(1), now);
         state.apply_spam_timeout(user(1), now);
@@ -290,9 +431,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn spam_timeout_extends_short_cooldown() {
-        let state = BotState::default();
+    #[tokio::test]
+    async fn spam_timeout_extends_short_cooldown() {
+        let state = BotState::in_memory().await.unwrap();
         let now = Instant::now();
         let started = now.checked_sub(Duration::from_secs(14 * 60)).unwrap();
         state.start_cooldown(user(1), started);
@@ -304,9 +445,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_concurrent_runs_for_the_same_user() {
-        let state = BotState::default();
+    #[tokio::test]
+    async fn rejects_concurrent_runs_for_the_same_user() {
+        let state = BotState::in_memory().await.unwrap();
         let first = state.try_begin_run(user(1)).expect("first run starts");
         assert!(state.try_begin_run(user(1)).is_none());
         assert!(state.try_begin_run(user(2)).is_some());
@@ -315,9 +456,9 @@ mod tests {
         assert!(state.try_begin_run(user(1)).is_some());
     }
 
-    #[test]
-    fn prune_removes_only_expired_cooldowns() {
-        let state = BotState::default();
+    #[tokio::test]
+    async fn prune_removes_only_expired_cooldowns() {
+        let state = BotState::in_memory().await.unwrap();
         let now = Instant::now();
         state.start_cooldown(user(1), now);
         state.start_cooldown(user(2), now);
@@ -339,39 +480,81 @@ mod tests {
         );
     }
 
-    fn message(id: u64) -> MessageId {
-        MessageId::new(id)
-    }
+    #[tokio::test]
+    async fn coming_answers_are_deduplicated() {
+        let state = BotState::in_memory().await.unwrap();
+        state
+            .open_run(message(1), ChannelId::new(2), vec!["pippo".into()])
+            .await
+            .unwrap();
 
-    #[test]
-    fn coming_answers_are_deduplicated() {
-        let state = BotState::default();
-        state.open_run(message(1), ChannelId::new(2), vec!["pippo".into()]);
+        assert!(
+            state
+                .add_coming(message(1), user(3), "pippo".into(), Some("18:30".into()))
+                .await
+                .unwrap()
+        );
+        assert!(
+            state
+                .add_coming(message(1), user(3), "pippo".into(), None)
+                .await
+                .unwrap()
+        );
 
-        assert!(state.add_coming(message(1), user(3), "pippo".into(), Some("18:30".into())));
-        assert!(state.add_coming(message(1), user(3), "pippo".into(), None));
-
-        let run = state.run(message(1)).expect("run exists");
+        let run = state.run(message(1)).await.unwrap().expect("run exists");
         assert_eq!(run.coming.len(), 1);
         assert_eq!(run.coming[0].when, None);
     }
 
-    #[test]
-    fn coming_on_unknown_run_is_rejected() {
-        let state = BotState::default();
-        assert!(!state.add_coming(message(1), user(3), "pippo".into(), None));
+    #[tokio::test]
+    async fn coming_on_unknown_run_is_rejected() {
+        let state = BotState::in_memory().await.unwrap();
+        assert!(
+            !state
+                .add_coming(message(1), user(3), "pippo".into(), None)
+                .await
+                .unwrap()
+        );
     }
 
-    #[test]
-    fn prune_removes_expired_runs() {
-        let state = BotState::default();
-        state.open_run(message(1), ChannelId::new(2), Vec::new());
+    #[tokio::test]
+    async fn runs_are_persisted_across_reopen() {
+        let path = std::env::temp_dir().join(format!(
+            "fenbot-test-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
 
-        assert_eq!(state.prune_runs(Instant::now()), 0);
-        assert_eq!(
-            state.prune_runs(Instant::now() + RUN_TTL + Duration::from_secs(1)),
-            1
-        );
-        assert!(state.run(message(1)).is_none());
+        {
+            let state = BotState::open(&path).await.unwrap();
+            state
+                .open_run(message(1), ChannelId::new(2), vec!["pippo".into()])
+                .await
+                .unwrap();
+            state
+                .finish_run(message(1), vec!["pippo".into()], vec!["pluto".into()])
+                .await
+                .unwrap();
+            state
+                .add_coming(message(1), user(3), "pippo".into(), Some("18:30".into()))
+                .await
+                .unwrap();
+        }
+
+        let state = BotState::open(&path).await.unwrap();
+        let run = state.run(message(1)).await.unwrap().expect("run persisted");
+        assert_eq!(run.channel_id, ChannelId::new(2));
+        assert_eq!(run.sent, vec!["pippo"]);
+        assert_eq!(run.failed, vec!["pluto"]);
+        assert_eq!(run.coming.len(), 1);
+        assert_eq!(run.coming[0].when.as_deref(), Some("18:30"));
+
+        drop(state);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

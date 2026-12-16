@@ -1,7 +1,7 @@
 FROM rust:1.100-alpine AS build
 WORKDIR /usr/src/app
 
-RUN apk add --no-cache musl-dev
+RUN apk add --no-cache gcc musl-dev
 
 # Compile dependencies against a stub crate first, so changes to the actual
 # source can reuse this layer from the CI layer cache.
@@ -22,10 +22,16 @@ FROM alpine:3.24.4 AS release
 WORKDIR /usr/src/app
 
 RUN apk add --no-cache ca-certificates libgcc \
-	&& adduser -D -u 1000 appuser
+	&& adduser -D -u 1000 appuser \
+	&& mkdir -p /data \
+	&& chown appuser:appuser /data
 
 COPY --from=build --chown=appuser:appuser /usr/src/app/target/release/fenbot ./fenbot
 COPY --from=build --chown=appuser:appuser /usr/src/app/target/release/deploy ./deploy
+
+# Persistent volume for the SQLite database holding /fen run state.
+ENV DATABASE_PATH=/data/fenbot.db
+VOLUME ["/data"]
 
 USER appuser
 # The default is 3000, but deployments (e.g. Coolify) commonly override PORT.

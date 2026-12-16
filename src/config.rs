@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use color_eyre::eyre::{Result, WrapErr, bail};
 use serenity::model::id::{ApplicationId, ChannelId, GuildId, RoleId};
 
@@ -8,6 +10,7 @@ pub struct Config {
     pub role_id: RoleId,
     pub channel_id: Option<ChannelId>,
     pub port: u16,
+    pub database_path: PathBuf,
 }
 
 impl Config {
@@ -18,6 +21,7 @@ impl Config {
             role_id: RoleId::new(parse_id("ROLE_ID")?),
             channel_id: optional_id("CHANNEL_ID")?.map(ChannelId::new),
             port: parse_port()?,
+            database_path: database_path(),
         })
     }
 }
@@ -67,5 +71,12 @@ fn parse_port() -> Result<u16> {
             .parse::<u16>()
             .wrap_err("PORT must be a valid port number"),
         _ => Ok(3000),
+    }
+}
+
+fn database_path() -> PathBuf {
+    match std::env::var("DATABASE_PATH") {
+        Ok(value) if !value.trim().is_empty() => PathBuf::from(value),
+        _ => PathBuf::from("fenbot.db"),
     }
 }

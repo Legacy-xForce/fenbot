@@ -23,7 +23,7 @@ async fn main() -> Result<()> {
     logging::init()?;
 
     let config = Arc::new(Config::from_env()?);
-    let state = Arc::new(BotState::default());
+    let state = Arc::new(BotState::open(&config.database_path).await?);
     spawn_cooldown_cleanup(Arc::clone(&state));
 
     let app = Router::new()
@@ -96,9 +96,8 @@ fn spawn_cooldown_cleanup(state: Arc<BotState>) {
             ticker.tick().await;
             let now = std::time::Instant::now();
             let removed = state.prune_expired(now);
-            let runs = state.prune_runs(now);
-            if removed > 0 || runs > 0 {
-                tracing::debug!("Pruned {removed} expired cooldowns and {runs} runs");
+            if removed > 0 {
+                tracing::debug!("Pruned {removed} expired cooldowns");
             }
         }
     });
